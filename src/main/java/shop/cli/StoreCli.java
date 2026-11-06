@@ -20,7 +20,8 @@ public final class StoreCli {
             System.out.println(
                 "\n1 Register  2 Login  3 Logout  4 Profile  5 Edit profile  6 Products/search  7 "
                 + "Product details  8 Cart/add  9 Cart edit  10 Checkout  11 Pay demo  12 Orders  "
-                + "13 Review  14 Addresses  15 Manager tools  16 Password recovery  0 Exit");
+                + "13 Review  14 Addresses  15 Manager tools  16 Password recovery  "
+                + "17 Rate product  0 Exit");
             System.out.print("> ");
             String choice = in.nextLine().trim();
             try {
@@ -41,6 +42,7 @@ public final class StoreCli {
                     case "14" -> addressTools();
                     case "15" -> managerTools();
                     case "16" -> passwordRecovery();
+                    case "17" -> rateProduct();
                     case "0" -> {
                         return;
                     }
@@ -53,8 +55,9 @@ public final class StoreCli {
     }
 
     private void register() {
-        String name = ask("Name: "), email = ask("Email (optional): "),
-               mobile = ask("Mobile (optional): ");
+        String name = ask("Name: ");
+        String email = ask("Email (optional): ");
+        String mobile = ask("Mobile (optional): ");
         char[] password = ask("Password (8+ chars): ").toCharArray();
         try {
             Customer customer = service.register(name, email, mobile, password);
@@ -85,22 +88,24 @@ public final class StoreCli {
     }
 
     private void profile() {
-        Customer c = service.viewProfile(requireSession());
-        System.out.printf("%s | %s | %s%n", c.name, c.contact.email(), c.contact.mobile());
-        for (int i = 0; i < c.addresses.size(); i++)
-            System.out.printf("%d: %s, %s, %s%s%n", i + 1, c.addresses.get(i).title(),
-                c.addresses.get(i).city(), c.addresses.get(i).street(),
-                c.addresses.get(i).equals(c.defaultAddress) ? " (default)" : "");
+        Customer customer = service.viewProfile(requireSession());
+        System.out.printf("%s | %s | %s%n", customer.name, customer.contact.email(),
+            customer.contact.mobile());
+        for (int i = 0; i < customer.addresses.size(); i++) {
+            System.out.printf("%d: %s, %s, %s%s%n", i + 1, customer.addresses.get(i).title(),
+                customer.addresses.get(i).city(), customer.addresses.get(i).street(),
+                customer.addresses.get(i).equals(customer.defaultAddress) ? " (default)" : "");
+        }
     }
 
     private void editProfile() {
-        Customer c = service.viewProfile(requireSession());
-        String name = ask("Name [" + c.name + "]: ");
-        String email = ask("Email [" + c.contact.email() + "] (blank to keep): ");
-        String mobile = ask("Mobile [" + c.contact.mobile() + "] (blank to keep): ");
-        service.updateProfile(session, name.isBlank() ? c.name : name,
-            email.isBlank() ? c.contact.email() : email,
-            mobile.isBlank() ? c.contact.mobile() : mobile);
+        Customer customer = service.viewProfile(requireSession());
+        String name = ask("Name [" + customer.name + "]: ");
+        String email = ask("Email [" + customer.contact.email() + "] (blank to keep): ");
+        String mobile = ask("Mobile [" + customer.contact.mobile() + "] (blank to keep): ");
+        service.updateProfile(session, name.isBlank() ? customer.name : name,
+            email.isBlank() ? customer.contact.email() : email,
+            mobile.isBlank() ? customer.contact.mobile() : mobile);
         System.out.println("Profile updated");
     }
 
@@ -113,17 +118,6 @@ public final class StoreCli {
         String term = ask("Search term (blank for all): ");
         String category = ask("Category (blank for all): ");
         List<Product> products = term.isEmpty() ? service.products() : service.searchProducts(term);
-        if (!category.isEmpty()) {
-            Category selected = service.categories().stream()
-                                    .filter(c -> c.name.equalsIgnoreCase(category))
-                                    .findFirst()
-                                    .orElseThrow(
-                                        () -> new IllegalArgumentException("category unavailable"));
-            products = service.productsInCategory(selected.id);
-            if (!term.isEmpty())
-                products = products.stream().filter(p -> (p.name + " " + p.description)
-                    .toLowerCase(Locale.ROOT).contains(term.toLowerCase(Locale.ROOT))).toList();
-        }
         String brand = ask("Brand filter (blank for all): ");
         long minPrice = Long.parseLong(ask("Minimum price (minor units): "));
         long maxPrice = Long.parseLong(ask("Maximum price (minor units): "));
@@ -131,32 +125,38 @@ public final class StoreCli {
         int minRating = ratingInput.isEmpty() ? -1 : Integer.parseInt(ratingInput);
         boolean availableOnly = ask("In stock only? (y/N): ").equalsIgnoreCase("y");
         Set<UUID> selectedIds = new HashSet<>();
-        products.forEach(p -> selectedIds.add(p.id));
+        products.forEach(product -> selectedIds.add(product.id));
         String categoryFilter = category.isEmpty() ? null : category;
         products = service.filterProducts(categoryFilter, brand, minPrice, maxPrice, minRating,
                           availableOnly)
-                       .stream().filter(p -> selectedIds.contains(p.id)).toList();
+                       .stream().filter(product -> selectedIds.contains(product.id)).toList();
         String sort = ask("Sort (blank, PRICE_ASC, PRICE_DESC, NEWEST, POPULARITY, RATING): ");
         if (!sort.isEmpty()) {
             Set<UUID> filteredIds = new HashSet<>();
-            products.forEach(p -> filteredIds.add(p.id));
+            products.forEach(product -> filteredIds.add(product.id));
             products = service.sortProducts(SortOption.valueOf(sort.toUpperCase(Locale.ROOT)))
-                .stream().filter(p -> filteredIds.contains(p.id)).toList();
+                .stream().filter(product -> filteredIds.contains(product.id)).toList();
         }
-        if (products.isEmpty())
+        if (products.isEmpty()) {
             System.out.println("No products");
-        for (Product p : products) printProduct(p);
+        }
+        for (Product product : products) {
+            printProduct(product);
+        }
         System.out.println(
-            "Categories: " + service.categories().stream().map(c -> c.name).toList());
+            "Categories: " + service.categories().stream()
+                .map(categoryEntry -> categoryEntry.name).toList());
     }
 
     private void showProduct() {
-        Product p = service.productDetails(uuid("Product UUID: "));
-        printProduct(p);
-        System.out.printf("Average approved rating: %.1f/5 | Images: %s%n",
-            service.averageRating(p.id), p.imageUrls.isEmpty() ? "none supplied" : p.imageUrls);
-        for (ReviewView r : service.approvedReviews(p.id))
-            System.out.printf("Review %d/5: %s%n", r.rating(), r.text());
+        Product product = service.productDetails(uuid("Product UUID: "));
+        printProduct(product);
+        System.out.printf("Average buyer rating: %.1f/5 | Images: %s%n",
+            service.averageRating(product.id),
+            product.imageUrls.isEmpty() ? "none supplied" : product.imageUrls);
+        for (ReviewView review : service.approvedReviews(product.id)) {
+            System.out.printf("Review %d/5: %s%n", review.rating(), review.text());
+        }
     }
 
     private void addToCart() {
@@ -203,8 +203,8 @@ public final class StoreCli {
     private void pay() {
         Order order = service.orders(requireSession())
                           .stream()
-                          .filter(o -> o.status == OrderStatus.UNPAID)
-                          .reduce((a, b) -> b)
+                          .filter(candidate -> candidate.status == OrderStatus.UNPAID)
+                          .reduce((firstOrder, laterOrder) -> laterOrder)
                           .orElseThrow(() -> new IllegalStateException("no unpaid order"));
         PaymentStatus status = PaymentStatus.valueOf(
             ask("Simulated gateway result (SUCCESS/FAILED): ").toUpperCase(Locale.ROOT));
@@ -214,18 +214,21 @@ public final class StoreCli {
     }
 
     private void showOrders() {
-        for (Order order : service.orders(requireSession()))
+        for (Order order : service.orders(requireSession())) {
             System.out.printf(
                 "%s | %s | %d minor units%n", order.id, order.status, order.totalMinor);
+        }
         String selected = ask("Order UUID for details (blank to skip): ");
-        if (selected.isEmpty())
+        if (selected.isEmpty()) {
             return;
+        }
         Order order = service.orderDetails(session, UUID.fromString(selected));
         System.out.printf("Ship to %s, %s, %s%n", order.shippingAddress.recipient(),
             order.shippingAddress.city(), order.shippingAddress.street());
-        for (OrderLine line : order.lines)
+        for (OrderLine line : order.lines) {
             System.out.printf("%s × %d | %d minor units each%n", line.productName(),
                 line.quantity(), line.unitPriceMinor());
+        }
     }
 
     private void review() {
@@ -234,12 +237,18 @@ public final class StoreCli {
         System.out.println("Review submitted for manager approval: " + review.id());
     }
 
+    private void rateProduct() {
+        service.rateProduct(requireSession(), uuid("Product UUID: "), integer("Rating (1-5): "));
+        System.out.println("Rating saved");
+    }
+
     private void addressTools() {
         Customer customer = service.viewProfile(requireSession());
-        for (int i = 0; i < customer.addresses.size(); i++)
+        for (int i = 0; i < customer.addresses.size(); i++) {
             System.out.printf("%d: %s, %s, %s%s%n", i + 1, customer.addresses.get(i).title(),
                 customer.addresses.get(i).city(), customer.addresses.get(i).street(),
                 customer.addresses.get(i).equals(customer.defaultAddress) ? " (default)" : "");
+        }
         switch (ask("1 Add  2 Select default  3 Edit  4 Delete: ")) {
             case "1" -> service.addAddress(session, readAddress());
             case "2" ->
@@ -262,8 +271,9 @@ public final class StoreCli {
     }
 
     private Address addressAt(Customer customer, int number) {
-        if (number < 1 || number > customer.addresses.size())
+        if (number < 1 || number > customer.addresses.size()) {
             throw new IllegalArgumentException("address number is out of range");
+        }
         return customer.addresses.get(number - 1);
     }
 
@@ -272,30 +282,56 @@ public final class StoreCli {
         switch (ask("1 Stock levels  2 Adjust stock  3 Filter orders  4 Create product  5 Edit "
                     + "product  6 Disable product  7 Approve review  8 Stock audit "
                     + "9 Create category: ")) {
-            case "9" -> service.createCategory(key, ask("Category name: "));
-            case "1" -> System.out.println(service.stockLevels(key));
-            case "2" -> service.changeStock(key, uuid("Product UUID: "), integer("Stock delta: "));
-            case "8" -> System.out.println(service.stockHistory(key, uuid("Product UUID: ")));
-            case "3" -> {
-                String status = ask("Status (blank, UNPAID, PAID): ");
-                OrderStatus filter =
-                    status.isEmpty() ? null : OrderStatus.valueOf(status.toUpperCase(Locale.ROOT));
-                for (Order o : service.managerOrders(key, filter))
-                    System.out.printf("%s | %s | %d minor units%n", o.id, o.status, o.totalMinor);
-            }
-            case "4" ->
-                service.createProduct(key, ask("Name: "), ask("Description: "),
-                    Long.parseLong(ask("Price in minor units: ")), integer("Stock: "),
-                    ask("Category: "), imageUrls());
-            case "5" ->
-                service.editProduct(key, uuid("Product UUID: "), ask("Name: "),
-                    ask("Description: "), Long.parseLong(ask("Price in minor units: ")),
-                    integer("Stock: "), ask("Category: "), imageUrls());
+            case "1" -> showStockLevels(key);
+            case "2" -> adjustStock(key);
+            case "3" -> showManagerOrders(key);
+            case "4" -> createProduct(key);
+            case "5" -> editProduct(key);
             case "6" -> service.disableProduct(key, uuid("Product UUID: "));
             case "7" -> service.approveReview(key, uuid("Review UUID: "));
+            case "8" -> showStockHistory(key);
+            case "9" -> createCategory(key);
             default -> throw new IllegalArgumentException("unknown manager command");
         }
         System.out.println("Done");
+    }
+
+    private void showStockLevels(String managerKey) {
+        System.out.println(service.stockLevels(managerKey));
+    }
+
+    private void adjustStock(String managerKey) {
+        service.changeStock(managerKey, uuid("Product UUID: "), integer("Stock delta: "));
+    }
+
+    private void showManagerOrders(String managerKey) {
+        String status = ask("Status (blank, UNPAID, PAID): ");
+        OrderStatus filter =
+            status.isEmpty() ? null : OrderStatus.valueOf(status.toUpperCase(Locale.ROOT));
+        for (Order order : service.managerOrders(managerKey, filter)) {
+            System.out.printf("%s | %s | %d minor units%n", order.id, order.status,
+                order.totalMinor);
+        }
+    }
+
+    private void createProduct(String managerKey) {
+        service.createProduct(managerKey, ask("Name: "), ask("Description: "),
+            Long.parseLong(ask("Price in minor units: ")), integer("Stock: "),
+            ask("Category: "), imageUrls());
+    }
+
+    private void editProduct(String managerKey) {
+        service.editProduct(managerKey, uuid("Product UUID: "), ask("Name: "),
+            ask("Description: "), Long.parseLong(ask("Price in minor units: ")),
+            integer("Stock: "), ask("Category: "), imageUrls());
+    }
+
+    private void showStockHistory(String managerKey) {
+        System.out.println(service.stockHistory(managerKey, uuid("Product UUID: ")));
+    }
+
+    private void createCategory(String managerKey) {
+        service.createCategory(managerKey, ask("Category name: "));
     }
 
     private void passwordRecovery() {
@@ -315,8 +351,9 @@ public final class StoreCli {
     }
 
     private UUID requireSession() {
-        if (session == null)
+        if (session == null) {
             throw new IllegalStateException("sign in first");
+        }
         return session;
     }
 
@@ -331,13 +368,15 @@ public final class StoreCli {
         return input.isBlank() ? List.of() : Arrays.stream(input.split(","))
             .map(String::trim).toList();
     }
-    private void printProduct(Product p) {
-        System.out.printf("%s | %s | %s | %d minor units | stock %d%n", p.id, p.name, p.category,
-            p.priceMinor, p.stock);
+    private void printProduct(Product product) {
+        System.out.printf("%s | %s | %s | %d minor units | stock %d%n", product.id,
+            product.name, product.category, product.priceMinor, product.stock);
     }
     private Map<UUID, Product> productsById() {
         Map<UUID, Product> result = new HashMap<>();
-        for (Product product : service.products()) result.put(product.id, product);
+        for (Product product : service.products()) {
+            result.put(product.id, product);
+        }
         return result;
     }
 }

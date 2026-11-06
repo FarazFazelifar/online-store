@@ -150,30 +150,7 @@ public final class Main {
             "one-time password reset updates password");
         expect(IllegalArgumentException.class,
             () -> service.resetPassword(reset, "another123".toCharArray()));
-        Address home = service.addAddress(customerSession,
-            new Address("Home", "Test Customer", "12345678", "Country", "City", "Street", "00000"));
-        service.selectDefaultAddress(customerSession, home);
-        Address work = service.updateAddress(customerSession,
-            new Address("Home", "Test Customer", "12345678", "Country", "City", "Street", "00000"),
-            new Address("Work", "Test Customer", "12345678", "Country", "City", "Office", "00001"));
-        check(service.viewProfile(customerSession).defaultAddress.equals(work),
-            "editing default address preserves selection");
-        service.deleteAddress(customerSession, new Address("Work", "Test Customer", "12345678",
-            "Country", "City", "Office", "00001"));
-        check(service.viewProfile(customerSession).defaultAddress == null,
-            "deleting default address clears it");
-        Address savedAddress = service.addAddress(customerSession,
-            new Address(
-                "Saved", "Test Customer", "12345678", "Country", "City", "Street", "00000"));
-        Customer exposedCustomer = service.viewProfile(customerSession);
-        exposedCustomer.name = "Caller mutation";
-        exposedCustomer.contact = new Contact("attacker@example.com", "9999999");
-        exposedCustomer.addresses.clear();
-        boolean contactUnchanged =
-            service.login("test@example.com", "newsecret1".toCharArray()).id.equals(customer.id);
-        check(service.viewProfile(customerSession).name.equals("Test Customer") && contactUnchanged
-                && service.viewProfile(customerSession).addresses.contains(savedAddress),
-            "mutating a returned customer cannot alter profile, contact index, or addresses");
+        testAddressState(service, customerSession);
         Cart exposedCart = service.cart(customerSession);
         exposedCart.quantities.put(product.id, 99);
         check(service.cart(customerSession).quantities.isEmpty(),
@@ -182,33 +159,52 @@ public final class Main {
         category.name = "Caller mutation";
         category.active = false;
         check(service.categories().stream().anyMatch(
-                  c -> c.id.equals(category.id) && c.active && c.name.equals("Stationery"))
+                categoryEntry -> categoryEntry.id.equals(category.id)
+                    && categoryEntry.active && categoryEntry.name.equals("Stationery"))
                 && service.productsInCategory(category.id)
                     .stream()
-                    .anyMatch(p -> p.id.equals(product.id)),
+                    .anyMatch(matchedProduct -> matchedProduct.id.equals(product.id)),
             "mutating created category cannot alter stored catalog state");
         Category listedCategory = service.categories()
                                       .stream()
-                                      .filter(c -> c.id.equals(category.id))
+                                      .filter(categoryEntry ->
+                                          categoryEntry.id.equals(category.id))
                                       .findFirst()
                                       .orElseThrow();
         listedCategory.name = "Listed mutation";
         listedCategory.active = false;
         check(service.categories().stream().anyMatch(
-                  c -> c.id.equals(category.id) && c.active && c.name.equals("Stationery"))
+                categoryEntry -> categoryEntry.id.equals(category.id)
+                    && categoryEntry.active && categoryEntry.name.equals("Stationery"))
                 && service.productsInCategory(category.id)
                     .stream()
-                    .anyMatch(p -> p.id.equals(product.id)),
+                    .anyMatch(matchedProduct -> matchedProduct.id.equals(product.id)),
             "mutating a returned category cannot alter catalog classification or availability");
-        check(service.filterProducts("Stationery", null, 0, 1000, -1)
-                  .stream()
-                  .anyMatch(p -> p.id.equals(product.id)),
+        Product second = testCatalogCartAndManagerInventory(
+            service, customer, customerSession, product);
+        testRatingsAndReviews(service, customerSession, product, second);
+        service.disableProduct("manager", second.id);
+        check(service.products().stream()
+                .noneMatch(matchedProduct -> matchedProduct.id.equals(second.id)),
+            "disabled product is hidden from catalogue");
+        cliFlowTest();
+        System.out.println("PASS: account, address, catalogue, cart, checkout/payment, orders, "
+                           + "ratings/reviews, and manager flows");
+    }
+
+    private static Product testCatalogCartAndManagerInventory(
+        StoreService service, Customer customer, UUID customerSession, Product product) {
+        check(service.filterProducts("Stationery", null, 0, 1000, -1).stream()
+                .anyMatch(matchedProduct -> matchedProduct.id.equals(product.id)),
             "category and price filters match");
+        expect(IllegalArgumentException.class,
+            () -> service.filterProducts("Missing", null, 0, 1000, -1));
         expect(IllegalArgumentException.class,
             () -> service.filterProducts(null, null, 0, 1000, 6));
         check(service.sortProducts(SortOption.PRICE_ASC).getFirst().priceMinor
                 <= service.sortProducts(SortOption.PRICE_ASC).getLast().priceMinor,
             "price sort is ordered");
+
         service.setCartQuantity(customerSession, product.id, 1);
         service.removeFromCart(customerSession, product.id);
         service.addToCart(customerSession, product.id, 1);
@@ -223,65 +219,83 @@ public final class Main {
             "profile contact changes update the login index");
         expect(IllegalArgumentException.class,
             () -> service.updateProfile(customerSession, "", "lost@example.com", "5551234"));
-        Product second =
+
+        Product secondProduct =
             service.createProduct("manager", "Pencil", "HB", 100, 4, "Stationery", "Acme");
-        Product soldOut =
+        Product soldOutProduct =
             service.createProduct("manager", "Sold out", "No stock", 25, 0, "Stationery");
         check(service.filterProducts(null, null, 0, 1000, -1, true).stream()
-                .noneMatch(p -> p.id.equals(soldOut.id)),
+                .noneMatch(matchedProduct -> matchedProduct.id.equals(soldOutProduct.id)),
             "availability filter excludes out-of-stock products");
         expect(IllegalArgumentException.class,
             () -> service.filterProducts(null, null, 0, 1000, 0));
-        check(service.filterProducts(null, "acme", 0, 1000, -1)
-                    .stream()
-                    .anyMatch(p -> p.id.equals(second.id))
-                && service.filterProducts(null, "other", 0, 1000, -1)
-                    .stream()
-                    .noneMatch(p -> p.id.equals(second.id)),
+        check(service.filterProducts(null, "acme", 0, 1000, -1).stream()
+                    .anyMatch(matchedProduct -> matchedProduct.id.equals(secondProduct.id))
+                && service.filterProducts(null, "other", 0, 1000, -1).stream()
+                    .noneMatch(matchedProduct -> matchedProduct.id.equals(secondProduct.id)),
             "brand filter applies");
+
         service.createCategory("manager", "Writing");
-        service.editProduct("manager", second.id, "Pencil", "HB2", 150, 4, "Writing");
-        check(service.productDetails(second.id).priceMinor == 150
-                && service.productDetails(second.id).category.equals("Writing"),
+        service.editProduct("manager", secondProduct.id, "Pencil", "HB2", 150, 6, "Writing");
+        check(service.productDetails(secondProduct.id).priceMinor == 150
+                && service.productDetails(secondProduct.id).category.equals("Writing"),
             "manager edits product details and category");
-        check(service.stockLevels("manager").get(second.id) == 4, "manager views stock");
+        check(service.stockLevels("manager").get(secondProduct.id) == 6
+                && service.stockHistory("manager", secondProduct.id).size() == 1
+                && service.stockHistory("manager", secondProduct.id).getFirst().delta() == 2,
+            "manager product edit audits its stock increase");
+        service.editProduct("manager", secondProduct.id, "Pencil", "HB2", 150, 6, "Writing");
+        check(service.stockHistory("manager", secondProduct.id).size() == 1,
+            "unchanged stock does not create an audit entry");
         expect(SecurityException.class, () -> service.managerOrders("intruder", null));
+        return secondProduct;
+    }
+
+    private static void testRatingsAndReviews(
+        StoreService service, UUID customerSession, Product product, Product secondProduct) {
         Order paidOrder = makePaidOrder(service, customerSession, product);
+        service.rateProduct(customerSession, product.id, 4);
+        check(service.averageRating(product.id) == 4.0
+                && service.filterProducts(null, null, 0, 1000, 4).stream()
+                    .anyMatch(matchedProduct -> matchedProduct.id.equals(product.id))
+                && service.sortProducts(SortOption.RATING).getFirst().id.equals(product.id),
+            "a paid buyer can rate a product without writing a review");
+        expect(IllegalStateException.class,
+            () -> service.rateProduct(customerSession, secondProduct.id, 4));
+        expect(IllegalArgumentException.class,
+            () -> service.rateProduct(customerSession, product.id, 0));
+
         Review review = service.submitReview(customerSession, product.id, "Useful item", 5);
         expect(IllegalStateException.class,
             () -> service.submitReview(customerSession, product.id, "Duplicate", 4));
         check(service.approvedReviews(product.id).isEmpty(), "pending review is hidden");
         service.approveReview("manager", review.id());
-        check(service.approvedReviews(product.id).size() == 1
+        ReviewView publishedReview = service.approvedReviews(product.id).getFirst();
+        check(publishedReview.productId().equals(product.id)
+                && publishedReview.text().equals("Useful item") && publishedReview.rating() == 5
                 && service.averageRating(product.id) == 5.0
-                && service.filterProducts(null, null, 0, 1000, 5)
-                    .stream()
-                    .anyMatch(p -> p.id.equals(product.id)),
-            "approved review is public and rating filter works");
+                && service.filterProducts(null, null, 0, 1000, 5).stream()
+                    .anyMatch(matchedProduct -> matchedProduct.id.equals(product.id)),
+            "approved review is public and upserts its rating without duplicate averaging");
         expect(IllegalArgumentException.class,
             () -> service.submitReview(UUID.randomUUID(), product.id, "No", 5));
-        check(service.managerOrders("manager", OrderStatus.PAID)
-                  .stream()
-                  .anyMatch(o -> o.id.equals(paidOrder.id)),
+        check(service.managerOrders("manager", OrderStatus.PAID).stream()
+                .anyMatch(order -> order.id.equals(paidOrder.id)),
             "manager filters orders by status");
-        service.disableProduct("manager", second.id);
-        check(service.products().stream().noneMatch(p -> p.id.equals(second.id)),
-            "disabled product is hidden from catalogue");
-        cliFlowTest();
-        System.out.println("PASS: account, profile/address, catalogue, search/filter/sort, cart, "
-                           + "checkout/payment, order, review, and manager flows");
     }
 
     private static void cliFlowTest() {
         StoreService service = new StoreService(Set.of("test-manager"));
-        service.createCategory("test-manager", "Demo");
+        service.createCategory("test-manager", "CategoryOnly");
         Product product =
-            service.createProduct("test-manager", "Demo item", "CLI test", 100, 4, "Demo");
-        String input = String.join("\n", "6", "", "Demo", "", "0", "999999999", "", "n",
+            service.createProduct("test-manager", "Demo item", "CLI test", 100, 4, "CategoryOnly");
+        String input = String.join("\n", "6", "CategoryOnly", "CategoryOnly", "", "0",
+            "999999999", "", "n",
             "PRICE_ASC", "1", "CLI Customer", "cli@example.com", "5559999",
             "password123", "3", "2", "cli@example.com", "password123", "5", "", "", "", "8",
             product.id.toString(), "2", "10", "Home", "CLI Customer", "12345678", "Country", "City",
-            "Street", "00000", "11", "FAILED", "11", "SUCCESS", "12", "", "0", "");
+            "Street", "00000", "11", "FAILED", "11", "SUCCESS", "17", product.id.toString(),
+            "5", "12", "", "0", "");
         PrintStream original = System.out;
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         try {
@@ -294,7 +308,8 @@ public final class Main {
         check(transcript.contains("Registered and signed in")
                 && transcript.contains("Demo item") && transcript.contains("Created unpaid order")
                 && transcript.contains("Demo payment failed; order remains unpaid")
-                && transcript.contains("Demo payment recorded") && transcript.contains("PAID"),
+                && transcript.contains("Demo payment recorded") && transcript.contains("PAID")
+                && transcript.contains("Rating saved"),
             "CLI registration, checkout, payment, and order history run end to end");
         check(service.productDetails(product.id).stock == 2, "CLI checkout updates inventory");
         String managerInput = String.join("\n", "15", "test-manager", "2", product.id.toString(),
@@ -313,6 +328,38 @@ public final class Main {
             "CLI manager adjustment is audited exactly once");
     }
 
+    private static void testAddressState(StoreService service, UUID customerSession) {
+        Address home = service.addAddress(customerSession,
+            new Address("Home", "Test Customer", "12345678", "Country", "City", "Street", "00000"));
+        service.selectDefaultAddress(customerSession, home);
+        Address work = service.updateAddress(customerSession,
+            new Address("Home", "Test Customer", "12345678", "Country", "City", "Street", "00000"),
+            new Address("Work", "Test Customer", "12345678", "Country", "City", "Office", "00001"));
+        check(service.viewProfile(customerSession).defaultAddress.equals(work),
+            "editing default address preserves selection");
+        service.deleteAddress(customerSession, new Address("Work", "Test Customer", "12345678",
+            "Country", "City", "Office", "00001"));
+        check(service.viewProfile(customerSession).defaultAddress == null,
+            "deleting default address clears it");
+        Address savedAddress = service.addAddress(customerSession,
+            new Address(
+                "Saved", "Test Customer", "12345678", "Country", "City", "Street", "00000"));
+        expect(IllegalArgumentException.class,
+            () -> service.updateAddress(customerSession, savedAddress, null));
+        check(service.viewProfile(customerSession).addresses.contains(savedAddress),
+            "a rejected null address update preserves the saved address");
+        Customer exposedCustomer = service.viewProfile(customerSession);
+        exposedCustomer.name = "Caller mutation";
+        exposedCustomer.contact = new Contact("attacker@example.com", "9999999");
+        exposedCustomer.addresses.clear();
+        boolean contactUnchanged = service.login("test@example.com", "newsecret1".toCharArray())
+            .id.equals(service.viewProfile(customerSession).id);
+        check(service.viewProfile(customerSession).name.equals("Test Customer")
+                && contactUnchanged
+                && service.viewProfile(customerSession).addresses.contains(savedAddress),
+            "mutating a returned customer cannot alter profile, contact index, or addresses");
+    }
+
     private static Order makePaidOrder(StoreService service, UUID customerId, Product product) {
         service.addToCart(customerId, product.id, 1);
         Address address = new Address(
@@ -324,16 +371,18 @@ public final class Main {
     }
 
     private static void check(boolean condition, String message) {
-        if (!condition)
+        if (!condition) {
             throw new AssertionError(message);
+        }
     }
 
     private static void expect(Class<? extends RuntimeException> type, Runnable action) {
         try {
             action.run();
         } catch (RuntimeException e) {
-            if (type.isInstance(e))
+            if (type.isInstance(e)) {
                 return;
+            }
             throw e;
         }
         throw new AssertionError("expected " + type.getSimpleName());

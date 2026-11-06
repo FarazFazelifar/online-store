@@ -16,10 +16,12 @@ public final class Model {
         public Contact {
             email = clean(email);
             mobile = clean(mobile);
-            if (!email.isEmpty() && !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))
+            if (!email.isEmpty() && !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) {
                 throw new IllegalArgumentException("email format is invalid");
-            if (email.isEmpty() && mobile.isEmpty())
+            }
+            if (email.isEmpty() && mobile.isEmpty()) {
                 throw new IllegalArgumentException("email or mobile required");
+            }
         }
         public String key() {
             return !email.isEmpty() ? "e:" + email.toLowerCase(Locale.ROOT) : "m:" + mobile;
@@ -29,9 +31,12 @@ public final class Model {
     public record Address(String title, String recipient, String phone, String country, String city,
         String street, String postalCode) {
         public Address {
-            for (String value : List.of(title, recipient, phone, country, city, street, postalCode))
-                if (clean(value).isEmpty())
+            for (String value : List.of(
+                    title, recipient, phone, country, city, street, postalCode)) {
+                if (clean(value).isEmpty()) {
                     throw new IllegalArgumentException("address fields are required");
+                }
+            }
         }
     }
 
@@ -46,9 +51,6 @@ public final class Model {
             this.name = required(name, "name");
             this.contact = Objects.requireNonNull(contact);
         }
-        public void addAddress(Address address) {
-            addresses.add(Objects.requireNonNull(address));
-        }
         private Customer(Customer source) {
             id = source.id;
             name = source.name;
@@ -56,12 +58,16 @@ public final class Model {
             addresses.addAll(source.addresses);
             defaultAddress = source.defaultAddress;
         }
+        public void addAddress(Address address) {
+            addresses.add(Objects.requireNonNull(address));
+        }
         public Customer snapshot() {
             return new Customer(this);
         }
         public void selectDefaultAddress(Address address) {
-            if (!addresses.contains(address))
+            if (!addresses.contains(address)) {
                 throw new IllegalArgumentException("address is not owned by customer");
+            }
             defaultAddress = address;
         }
     }
@@ -91,8 +97,9 @@ public final class Model {
             createdAt = java.time.Instant.now();
             this.name = required(name, "name");
             this.description = clean(description);
-            if (priceMinor < 0 || stock < 0)
+            if (priceMinor < 0 || stock < 0) {
                 throw new IllegalArgumentException("price and stock must be nonnegative");
+            }
             this.priceMinor = priceMinor;
             this.stock = stock;
             this.category = required(category, "category");
@@ -123,9 +130,10 @@ public final class Model {
                     java.net.URI uri = java.net.URI.create(url);
                     String scheme = uri.getScheme();
                     if (!uri.isAbsolute() || uri.getHost() == null || scheme == null
-                        || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https")))
+                        || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
                         throw new IllegalArgumentException(
                             "image URL must be an absolute HTTP(S) URL");
+                    }
                 } catch (IllegalArgumentException e) {
                     throw new IllegalArgumentException("invalid image URL: " + url, e);
                 }
@@ -144,8 +152,9 @@ public final class Model {
             } catch (ArithmeticException e) {
                 throw new IllegalArgumentException("stock is out of range", e);
             }
-            if (updated < 0)
+            if (updated < 0) {
                 throw new IllegalArgumentException("stock cannot be negative");
+            }
             stock = updated;
         }
     }
@@ -164,16 +173,19 @@ public final class Model {
             return new Cart(this);
         }
         public void add(Product product, int quantity) {
-            if (!product.canPurchase(quantity))
+            if (!product.canPurchase(quantity)) {
                 throw new IllegalArgumentException("product unavailable or quantity exceeds stock");
+            }
             long total = (long) quantities.getOrDefault(product.id, 0) + quantity;
-            if (total > product.stock)
+            if (total > product.stock) {
                 throw new IllegalArgumentException("quantity exceeds stock");
+            }
             quantities.put(product.id, (int) total);
         }
         public void setQuantity(Product product, int quantity) {
-            if (!product.canPurchase(quantity))
+            if (!product.canPurchase(quantity)) {
                 throw new IllegalArgumentException("invalid quantity or unavailable product");
+            }
             quantities.put(product.id, quantity);
         }
         public long total(Map<UUID, Product> products) {
@@ -181,8 +193,9 @@ public final class Model {
             for (var item : quantities.entrySet()) {
                 Product product = products.get(item.getKey());
                 if (product == null || !product.active || product.priceMinor < 0
-                    || item.getValue() < 1)
+                    || item.getValue() < 1) {
                     throw new IllegalStateException("cart contains an invalid item");
+                }
                 total =
                     Math.addExact(total, Math.multiplyExact(product.priceMinor, item.getValue()));
             }
@@ -194,8 +207,9 @@ public final class Model {
         public OrderLine {
             Objects.requireNonNull(productId);
             productName = required(productName, "product name");
-            if (quantity < 1 || unitPriceMinor < 0)
+            if (quantity < 1 || unitPriceMinor < 0) {
                 throw new IllegalArgumentException("invalid order line");
+            }
         }
         public long totalMinor() {
             return Math.multiplyExact(quantity, unitPriceMinor);
@@ -214,8 +228,9 @@ public final class Model {
             UUID customerId, List<OrderLine> lines, Address shippingAddress, long totalMinor) {
             id = UUID.randomUUID();
             this.customerId = Objects.requireNonNull(customerId);
-            if (lines.isEmpty() || totalMinor < 0)
+            if (lines.isEmpty() || totalMinor < 0) {
                 throw new IllegalArgumentException("order requires items and nonnegative total");
+            }
             this.lines = List.copyOf(lines);
             this.shippingAddress = Objects.requireNonNull(shippingAddress);
             this.totalMinor = totalMinor;
@@ -233,13 +248,16 @@ public final class Model {
             return new Order(this);
         }
         public void recordPayment(PaymentStatus result, long amountMinor) {
-            if (paymentStatus == PaymentStatus.SUCCESS)
+            if (paymentStatus == PaymentStatus.SUCCESS) {
                 throw new IllegalStateException("payment already recorded");
-            if (amountMinor != totalMinor)
+            }
+            if (amountMinor != totalMinor) {
                 throw new IllegalArgumentException("payment amount differs from order total");
+            }
             paymentStatus = Objects.requireNonNull(result);
-            if (result == PaymentStatus.SUCCESS)
+            if (result == PaymentStatus.SUCCESS) {
                 status = OrderStatus.PAID;
+            }
         }
     }
 
@@ -275,8 +293,9 @@ public final class Model {
     }
     private static String required(String value, String field) {
         String result = clean(value);
-        if (result.isEmpty())
+        if (result.isEmpty()) {
             throw new IllegalArgumentException(field + " is required");
+        }
         return result;
     }
 }

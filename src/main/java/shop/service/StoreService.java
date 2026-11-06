@@ -27,6 +27,7 @@ public final class StoreService {
     private final Map<UUID, UUID> sessions = new HashMap<>();
     private final Map<UUID, List<StockChange>> stockHistory = new HashMap<>();
     private final Map<UUID, Review> reviews = new LinkedHashMap<>();
+    private final Map<UUID, Map<UUID, Rating>> ratings = new HashMap<>();
     private final Map<UUID, UUID> latestResetTokens = new HashMap<>();
     private final Map<UUID, Category> categories = new LinkedHashMap<>();
     private final Map<String, UUID> managerIds = new HashMap<>();
@@ -37,6 +38,9 @@ public final class StoreService {
     private record ResetState(UUID customerId, String destination, String code, Instant expiresAt) {
     }
 
+    private record Rating(int score) {
+    }
+
     public StoreService(Set<String> managerKeys) {
         managers = new HashSet<>(managerKeys);
         managerKeys.forEach(key -> managerIds.put(key, UUID.randomUUID()));
@@ -45,15 +49,20 @@ public final class StoreService {
 
     public Customer register(String name, String email, String mobile, char[] password) {
         Contact contact = new Contact(email, mobile);
-        if (password == null || password.length < MIN_PASSWORD_LENGTH)
+        if (password == null || password.length < MIN_PASSWORD_LENGTH) {
             throw new IllegalArgumentException("password must have at least 8 characters");
-        for (String key : contactKeys(contact))
-            if (contactIndex.containsKey(key))
+        }
+        for (String key : contactKeys(contact)) {
+            if (contactIndex.containsKey(key)) {
                 throw new IllegalArgumentException("contact already registered");
+            }
+        }
         Customer customer = new Customer(name, contact);
         customers.put(customer.id, customer);
         credentialHashes.put(customer.id, hash(password));
-        for (String key : contactKeys(contact)) contactIndex.put(key, customer.id);
+        for (String key : contactKeys(contact)) {
+            contactIndex.put(key, customer.id);
+        }
         carts.put(customer.id, new Cart(customer.id));
         return customer.snapshot();
     }
@@ -66,15 +75,13 @@ public final class StoreService {
                                   : "m:" + value;
         UUID id = contactIndex.get(key);
         Customer customer = id == null ? null : customers.get(id);
-        if (customer == null || !verify(password, credentialHashes.get(customer.id)))
+        if (customer == null || !verify(password, credentialHashes.get(customer.id))) {
             throw new IllegalArgumentException("invalid credentials");
+        }
         return customer.snapshot();
     }
 
-    public void addManager(String managerKey) {
-        managers.add(managerKey);
-        managerIds.computeIfAbsent(managerKey, k -> UUID.randomUUID());
-    }
+
     public Product createProduct(String managerKey, String name, String description,
         long priceMinor, int stock, String category) {
         requireManager(managerKey);
@@ -101,12 +108,14 @@ public final class StoreService {
         return product.snapshot();
     }
     public List<Product> products() {
-        return products.values().stream().filter(p -> p.active).map(Product::snapshot).toList();
+        return products.values().stream().filter(product -> product.active)
+            .map(Product::snapshot).toList();
     }
     public List<Product> searchProducts(String term) {
         String query = Objects.requireNonNull(term).trim().toLowerCase(Locale.ROOT);
-        if (query.length() > MAX_SEARCH_TERM_LENGTH)
+        if (query.length() > MAX_SEARCH_TERM_LENGTH) {
             throw new IllegalArgumentException("search term exceeds 100 characters");
+        }
         return products()
             .stream()
             .filter(p
@@ -117,8 +126,9 @@ public final class StoreService {
     }
     public Product changeStock(String managerKey, UUID productId, int delta) {
         requireManager(managerKey);
-        if (delta == 0)
+        if (delta == 0) {
             throw new IllegalArgumentException("stock change must be nonzero");
+        }
         Product product = requireProduct(productId);
         product.changeStock(delta);
         stockHistory.computeIfAbsent(productId, k -> new ArrayList<>())
@@ -126,16 +136,7 @@ public final class StoreService {
                 productId, delta, managerIds.get(managerKey), java.time.Instant.now()));
         return product.snapshot();
     }
-    public void changeStock(String managerKey, UUID productId, int delta, UUID managerId) {
-        requireManager(managerKey);
-        if (delta == 0)
-            throw new IllegalArgumentException("stock change must be nonzero");
-        Product product = requireProduct(productId);
-        product.changeStock(delta);
-        stockHistory.computeIfAbsent(productId, k -> new ArrayList<>())
-            .add(new StockChange(
-                productId, delta, Objects.requireNonNull(managerId), java.time.Instant.now()));
-    }
+
     public Cart cart(UUID session) {
         return requireCart(session).snapshot();
     }
@@ -145,22 +146,27 @@ public final class StoreService {
     }
     public Order checkout(UUID session, Address shippingAddress) {
         Customer customer = requireSession(session);
-        if (!customer.addresses.contains(shippingAddress))
+        if (!customer.addresses.contains(shippingAddress)) {
             throw new IllegalArgumentException("shipping address is not owned by customer");
+        }
         Cart cart = carts.get(customer.id);
-        if (cart.quantities.isEmpty())
+        if (cart.quantities.isEmpty()) {
             throw new IllegalStateException("cart is empty");
+        }
         List<OrderLine> lines = new ArrayList<>();
         for (var entry : cart.quantities.entrySet()) {
             Product product = requireProduct(entry.getKey());
-            if (!product.canPurchase(entry.getValue()))
+            if (!product.canPurchase(entry.getValue())) {
                 throw new IllegalStateException("product unavailable or stock changed");
+            }
             lines.add(
                 new OrderLine(product.id, product.name, entry.getValue(), product.priceMinor));
         }
         long total = cart.total(products);
         Order order = new Order(customer.id, lines, shippingAddress, total);
-        for (OrderLine line : lines) requireProduct(line.productId()).changeStock(-line.quantity());
+        for (OrderLine line : lines) {
+            requireProduct(line.productId()).changeStock(-line.quantity());
+        }
         orders.put(order.id, order);
         cart.quantities.clear();
         return order.snapshot();
@@ -168,8 +174,9 @@ public final class StoreService {
     public GatewayResult simulateGatewayResult(UUID session, UUID orderId, PaymentStatus result) {
         UUID customerId = requireSession(session).id;
         Order order = orders.get(orderId);
-        if (order == null || !order.customerId.equals(customerId))
+        if (order == null || !order.customerId.equals(customerId)) {
             throw new IllegalArgumentException("order not found");
+        }
         String reference = UUID.randomUUID().toString();
         return new GatewayResult(order.id, order.totalMinor, Objects.requireNonNull(result),
             reference, sign(order.id, order.totalMinor, result, reference));
@@ -179,15 +186,18 @@ public final class StoreService {
         UUID customerId = requireSession(session).id;
         Objects.requireNonNull(result);
         Order order = orders.get(result.orderId());
-        if (order == null || !order.customerId.equals(customerId))
+        if (order == null || !order.customerId.equals(customerId)) {
             throw new IllegalArgumentException("order not found");
+        }
         String expected =
             sign(result.orderId(), result.amountMinor(), result.status(), result.reference());
         if (!MessageDigest.isEqual(expected.getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                result.signature().getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                result.signature().getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
             throw new SecurityException("gateway result verification failed");
-        if (!usedGatewayReferences.add(result.reference()))
+        }
+        if (!usedGatewayReferences.add(result.reference())) {
             throw new IllegalStateException("gateway result already used");
+        }
         order.recordPayment(result.status(), result.amountMinor());
     }
 
@@ -198,7 +208,7 @@ public final class StoreService {
         UUID customerId = requireSession(session).id;
         return orders.values()
             .stream()
-            .filter(o -> o.customerId.equals(customerId))
+            .filter(order -> order.customerId.equals(customerId))
             .map(Order::snapshot)
             .toList();
     }
@@ -214,62 +224,77 @@ public final class StoreService {
         UUID customerId = customer.id;
         Contact updated = new Contact(email, mobile);
         String updatedName = Objects.requireNonNull(name).trim();
-        if (updatedName.isEmpty())
+        if (updatedName.isEmpty()) {
             throw new IllegalArgumentException("name is required");
+        }
         for (String key : contactKeys(updated)) {
             UUID owner = contactIndex.get(key);
-            if (owner != null && !owner.equals(customerId))
+            if (owner != null && !owner.equals(customerId)) {
                 throw new IllegalArgumentException("contact already registered");
+            }
         }
-        for (String key : contactKeys(customer.contact)) contactIndex.remove(key);
+        for (String key : contactKeys(customer.contact)) {
+            contactIndex.remove(key);
+        }
         customer.name = updatedName;
         customer.contact = updated;
-        for (String key : contactKeys(updated)) contactIndex.put(key, customerId);
+        for (String key : contactKeys(updated)) {
+            contactIndex.put(key, customerId);
+        }
         return customer.snapshot();
     }
     public Address addAddress(UUID session, Address address) {
-        Customer c = requireSession(session);
-        c.addAddress(address);
+        Customer customer = requireSession(session);
+        customer.addAddress(address);
         return address;
     }
     public Address updateAddress(UUID session, Address oldAddress, Address updated) {
-        Customer c = requireSession(session);
-        int i = c.addresses.indexOf(oldAddress);
-        if (i < 0)
+        Customer customer = requireSession(session);
+        if (updated == null) {
+            throw new IllegalArgumentException("updated address is required");
+        }
+        int addressIndex = customer.addresses.indexOf(oldAddress);
+        if (addressIndex < 0) {
             throw new IllegalArgumentException("address not owned by customer");
-        c.addresses.set(i, updated);
-        if (Objects.equals(c.defaultAddress, oldAddress))
-            c.defaultAddress = updated;
+        }
+        customer.addresses.set(addressIndex, updated);
+        if (Objects.equals(customer.defaultAddress, oldAddress)) {
+            customer.defaultAddress = updated;
+        }
         return updated;
     }
     public void deleteAddress(UUID session, Address address) {
-        Customer c = requireSession(session);
-        if (!c.addresses.remove(address))
+        Customer customer = requireSession(session);
+        if (!customer.addresses.remove(address)) {
             throw new IllegalArgumentException("address not owned by customer");
-        if (Objects.equals(c.defaultAddress, address))
-            c.defaultAddress = null;
+        }
+        if (Objects.equals(customer.defaultAddress, address)) {
+            customer.defaultAddress = null;
+        }
     }
     public void selectDefaultAddress(UUID session, Address address) {
         requireSession(session).selectDefaultAddress(address);
     }
     public UUID loginSession(String contact, char[] password) {
-        Customer c = login(contact, password);
+        Customer customer = login(contact, password);
         UUID token = UUID.randomUUID();
-        sessions.put(token, c.id);
+        sessions.put(token, customer.id);
         return token;
     }
     public void logout(UUID session) {
-        if (sessions.remove(session) == null)
+        if (sessions.remove(session) == null) {
             throw new IllegalArgumentException("session not found");
+        }
     }
     public ResetChallenge requestPasswordReset(String contact) {
-        Customer c = loginContactOwner(contact);
+        Customer customer = loginContactOwner(contact);
         String destination = contact.trim();
         String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
         UUID id = UUID.randomUUID();
         resetChallenges.put(id,
             new ResetState(
-                c.id, destination, code, Instant.now().plusSeconds(RESET_CHALLENGE_TTL_SECONDS)));
+                customer.id, destination, code,
+                Instant.now().plusSeconds(RESET_CHALLENGE_TTL_SECONDS)));
         return new ResetChallenge(id, destination, code);
     }
     public UUID verifyPasswordResetContact(UUID challengeId, String code) {
@@ -277,16 +302,18 @@ public final class StoreService {
         if (state == null || !Instant.now().isBefore(state.expiresAt()) || code == null
             || !MessageDigest.isEqual(
                 state.code().getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                code.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                code.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
             throw new IllegalArgumentException("invalid contact verification code");
+        }
         resetChallenges.remove(challengeId);
         UUID token = UUID.randomUUID();
         latestResetTokens.put(state.customerId(), token);
         return token;
     }
     public void resetPassword(UUID token, char[] newPassword) {
-        if (newPassword == null || newPassword.length < MIN_PASSWORD_LENGTH)
+        if (newPassword == null || newPassword.length < MIN_PASSWORD_LENGTH) {
             throw new IllegalArgumentException("password must have at least 8 characters");
+        }
         UUID customerId =
             latestResetTokens.entrySet()
                 .stream()
@@ -298,19 +325,22 @@ public final class StoreService {
         latestResetTokens.remove(customerId);
     }
     public List<Category> categories() {
-        return categories.values().stream().filter(c -> c.active).map(Category::snapshot).toList();
+        return categories.values().stream().filter(category -> category.active)
+            .map(Category::snapshot).toList();
     }
     public Category createCategory(String managerKey, String name) {
         requireManager(managerKey);
-        Category c = new Category(name);
-        categories.put(c.id, c);
-        return c.snapshot();
+        Category category = new Category(name);
+        categories.put(category.id, category);
+        return category.snapshot();
     }
     public List<Product> productsInCategory(UUID categoryId) {
-        Category c = categories.get(categoryId);
-        if (c == null || !c.active)
+        Category category = categories.get(categoryId);
+        if (category == null || !category.active) {
             throw new IllegalArgumentException("category unavailable");
-        return products().stream().filter(p -> p.category.equalsIgnoreCase(c.name)).toList();
+        }
+        return products().stream()
+            .filter(product -> product.category.equalsIgnoreCase(category.name)).toList();
     }
     public List<Product> filterProducts(
         String category, String brand, long minPrice, long maxPrice, int minRating) {
@@ -320,34 +350,41 @@ public final class StoreService {
         String category, String brand, long minPrice, long maxPrice, int minRating,
         boolean availableOnly) {
         if (minPrice < 0 || maxPrice < minPrice
-            || (minRating != -1 && (minRating < 1 || minRating > 5)))
+            || (minRating != -1 && (minRating < 1 || minRating > 5))) {
             throw new IllegalArgumentException("invalid filters");
+        }
+        if (category != null) {
+            requireCategoryName(category);
+        }
         return products()
             .stream()
-            .filter(p
-                -> (category == null || p.category.equalsIgnoreCase(category))
-                    && p.priceMinor >= minPrice && p.priceMinor <= maxPrice
-                    && (!availableOnly || p.stock > 0)
-                    && (brand == null || brand.isBlank() || p.brand.equalsIgnoreCase(brand))
-                    && (minRating == -1 || averageRating(p.id) >= minRating))
+            .filter(product
+                -> (category == null || product.category.equalsIgnoreCase(category))
+                    && product.priceMinor >= minPrice && product.priceMinor <= maxPrice
+                    && (!availableOnly || product.stock > 0)
+                    && (brand == null || brand.isBlank()
+                        || product.brand.equalsIgnoreCase(brand))
+                    && (minRating == -1 || averageRating(product.id) >= minRating))
             .toList();
     }
     public List<Product> sortProducts(SortOption option) {
         Comparator<Product> comparator = switch (Objects.requireNonNull(option)) {
-            case PRICE_ASC -> Comparator.comparingLong(p -> p.priceMinor);
-            case PRICE_DESC -> Comparator.comparingLong((Product p) -> p.priceMinor).reversed();
-            case NEWEST -> Comparator.comparing((Product p) -> p.createdAt).reversed();
+            case PRICE_ASC -> Comparator.comparingLong(product -> product.priceMinor);
+            case PRICE_DESC ->
+                Comparator.comparingLong((Product product) -> product.priceMinor).reversed();
+            case NEWEST -> Comparator.comparing((Product product) -> product.createdAt).reversed();
             case POPULARITY ->
                 Comparator
-                    .<Product>comparingLong(p
+                    .<Product>comparingLong(product
                         -> orders.values()
                             .stream()
-                            .flatMap(o -> o.lines.stream())
-                            .filter(l -> l.productId().equals(p.id))
+                            .flatMap(order -> order.lines.stream())
+                            .filter(line -> line.productId().equals(product.id))
                             .mapToLong(OrderLine::quantity)
                             .sum())
                     .reversed();
-            case RATING -> Comparator.<Product>comparingDouble(p -> averageRating(p.id)).reversed();
+            case RATING -> Comparator.<Product>comparingDouble(
+                product -> averageRating(product.id)).reversed();
         };
         return products().stream().sorted(comparator).toList();
     }
@@ -358,24 +395,26 @@ public final class StoreService {
         requireCart(session).setQuantity(requireProduct(productId), quantity);
     }
     public void removeFromCart(UUID session, UUID productId) {
-        if (requireCart(session).quantities.remove(productId) == null)
+        if (requireCart(session).quantities.remove(productId) == null) {
             throw new IllegalArgumentException("cart item not found");
+        }
     }
     public void emptyCart(UUID session) {
         requireCart(session).quantities.clear();
     }
     public Order orderDetails(UUID session, UUID orderId) {
         UUID customerId = requireSession(session).id;
-        Order o = orders.get(orderId);
-        if (o == null || !o.customerId.equals(customerId))
+        Order order = orders.get(orderId);
+        if (order == null || !order.customerId.equals(customerId)) {
             throw new IllegalArgumentException("order not found");
-        return o.snapshot();
+        }
+        return order.snapshot();
     }
     public List<Order> managerOrders(String managerKey, OrderStatus status) {
         requireManager(managerKey);
         return orders.values()
             .stream()
-            .filter(o -> status == null || o.status == status)
+            .filter(order -> status == null || order.status == status)
             .map(Order::snapshot)
             .toList();
     }
@@ -388,120 +427,169 @@ public final class StoreService {
     public Product editProduct(String managerKey, UUID id, String name, String description,
         long price, int stock, String category, List<String> imageUrls) {
         requireManager(managerKey);
-        Product p = requireProduct(id);
+        Product product = requireProduct(id);
         requireCategoryName(category);
         Product validated = new Product(
-            name, description, price, stock, category, p.brand, imageUrls);
-        p.name = validated.name;
-        p.description = validated.description;
-        p.priceMinor = price;
-        p.stock = stock;
-        p.category = validated.category;
-        p.imageUrls.clear();
-        p.imageUrls.addAll(validated.imageUrls);
-        return p.snapshot();
+            name, description, price, stock, category, product.brand, imageUrls);
+        int stockDelta = validated.stock - product.stock;
+        product.name = validated.name;
+        product.description = validated.description;
+        product.priceMinor = price;
+        product.stock = stock;
+        if (stockDelta != 0) {
+            stockHistory.computeIfAbsent(id, key -> new ArrayList<>())
+                .add(new StockChange(id, stockDelta, managerIds.get(managerKey), Instant.now()));
+        }
+        product.category = validated.category;
+        product.imageUrls.clear();
+        product.imageUrls.addAll(validated.imageUrls);
+        return product.snapshot();
     }
     public Map<UUID, Integer> stockLevels(String managerKey) {
         requireManager(managerKey);
         Map<UUID, Integer> result = new LinkedHashMap<>();
-        products.values().forEach(p -> result.put(p.id, p.stock));
+        products.values().forEach(product -> result.put(product.id, product.stock));
         return Map.copyOf(result);
     }
     public List<StockChange> stockHistory(String managerKey, UUID productId) {
         requireManager(managerKey);
-        if (!products.containsKey(productId))
+        if (!products.containsKey(productId)) {
             throw new IllegalArgumentException("product not found");
+        }
         return List.copyOf(stockHistory.getOrDefault(productId, List.of()));
     }
     public Review submitReview(UUID session, UUID productId, String text, int rating) {
         UUID customerId = requireSession(session).id;
         requireProduct(productId);
         if (reviews.values().stream().anyMatch(
-                r -> r.customerId().equals(customerId) && r.productId().equals(productId)))
+                review -> review.customerId().equals(customerId)
+                    && review.productId().equals(productId))) {
             throw new IllegalStateException("review already submitted for this product");
+        }
         boolean purchased =
             orders.values()
                 .stream()
-                .filter(o -> o.customerId.equals(customerId) && o.status == OrderStatus.PAID)
-                .flatMap(o -> o.lines.stream())
-                .anyMatch(l -> l.productId().equals(productId));
-        if (!purchased)
+                .filter(order -> order.customerId.equals(customerId)
+                    && order.status == OrderStatus.PAID)
+                .flatMap(order -> order.lines.stream())
+                .anyMatch(line -> line.productId().equals(productId));
+        if (!purchased) {
             throw new IllegalStateException("a prior paid purchase is required");
+        }
         if (text == null || text.isBlank() || text.length() > MAX_REVIEW_LENGTH || rating < 1
-            || rating > 5)
+            || rating > 5) {
             throw new IllegalArgumentException("review text or rating is invalid");
-        Review r = new Review(
+        }
+        Review review = new Review(
             UUID.randomUUID(), customerId, productId, text.trim(), rating, ReviewStatus.PENDING);
-        reviews.put(r.id(), r);
-        return r;
+        reviews.put(review.id(), review);
+        return review;
+    }
+    public void rateProduct(UUID session, UUID productId, int score) {
+        UUID customerId = requireSession(session).id;
+        requireProduct(productId);
+        if (score < 1 || score > 5) {
+            throw new IllegalArgumentException("rating must be between 1 and 5");
+        }
+        boolean purchased = orders.values()
+            .stream()
+            .filter(order -> order.customerId.equals(customerId)
+                && order.status == OrderStatus.PAID)
+            .flatMap(order -> order.lines.stream())
+            .anyMatch(line -> line.productId().equals(productId));
+        if (!purchased) {
+            throw new IllegalStateException("a prior paid purchase is required");
+        }
+        ratings.computeIfAbsent(productId, key -> new HashMap<>())
+            .put(customerId, new Rating(score));
     }
     public void approveReview(String managerKey, UUID reviewId) {
         requireManager(managerKey);
-        Review r = reviews.get(reviewId);
-        if (r == null)
+        Review review = reviews.get(reviewId);
+        if (review == null) {
             throw new IllegalArgumentException("review not found");
+        }
         reviews.put(reviewId,
-            new Review(r.id(), r.customerId(), r.productId(), r.text(), r.rating(),
+            new Review(review.id(), review.customerId(), review.productId(), review.text(),
+                review.rating(),
                 ReviewStatus.APPROVED));
+        ratings.computeIfAbsent(review.productId(), key -> new HashMap<>())
+            .put(review.customerId(), new Rating(review.rating()));
     }
     public List<ReviewView> approvedReviews(UUID productId) {
         return reviews.values()
             .stream()
-            .filter(r -> r.productId().equals(productId) && r.status() == ReviewStatus.APPROVED)
-            .map(r -> new ReviewView(r.productId(), r.text(), r.rating()))
+            .filter(review -> review.productId().equals(productId)
+                && review.status() == ReviewStatus.APPROVED)
+            .map(review -> new ReviewView(review.productId(), review.text(), review.rating()))
             .toList();
     }
     public double averageRating(UUID productId) {
-        return approvedReviews(productId).stream().mapToInt(ReviewView::rating).average().orElse(0);
+        return ratings.getOrDefault(productId, Map.of())
+            .values()
+            .stream()
+            .mapToInt(Rating::score)
+            .average()
+            .orElse(0);
     }
     private void requireCategoryName(String name) {
         if (name == null || categories.values().stream()
-                .noneMatch(c -> c.active && c.name.equalsIgnoreCase(name.trim())))
+                .noneMatch(category -> category.active
+                    && category.name.equalsIgnoreCase(name.trim()))) {
             throw new IllegalArgumentException("category unavailable");
+        }
     }
     private Customer loginContactOwner(String contact) {
         String value = contact.trim();
         String key = value.contains("@") ? "e:" + value.toLowerCase(Locale.ROOT) : "m:" + value;
         UUID id = contactIndex.get(key);
-        if (id == null)
+        if (id == null) {
             throw new IllegalArgumentException("registered contact required");
+        }
         return requireCustomer(id);
     }
     private Customer requireCustomer(UUID id) {
-        Customer c = customers.get(id);
-        if (c == null)
+        Customer customer = customers.get(id);
+        if (customer == null) {
             throw new IllegalArgumentException("customer not found");
-        return c;
+        }
+        return customer;
     }
     private Customer requireSession(UUID session) {
         UUID customerId = sessions.get(session);
-        if (customerId == null)
+        if (customerId == null) {
             throw new IllegalArgumentException("authenticated session required");
+        }
         return requireCustomer(customerId);
     }
 
     private List<String> contactKeys(Contact contact) {
         List<String> keys = new ArrayList<>();
-        if (!contact.email().isEmpty())
+        if (!contact.email().isEmpty()) {
             keys.add("e:" + contact.email().toLowerCase(Locale.ROOT));
-        if (!contact.mobile().isEmpty())
+        }
+        if (!contact.mobile().isEmpty()) {
             keys.add("m:" + contact.mobile());
+        }
         return keys;
     }
     private void requireManager(String key) {
-        if (!managers.contains(key))
+        if (!managers.contains(key)) {
             throw new SecurityException("manager authorization required");
+        }
     }
     private Cart requireCart(UUID session) {
         Cart cart = carts.get(requireSession(session).id);
-        if (cart == null)
+        if (cart == null) {
             throw new IllegalArgumentException("customer not found");
+        }
         return cart;
     }
     private Product requireProduct(UUID id) {
         Product product = products.get(id);
-        if (product == null || !product.active)
+        if (product == null || !product.active) {
             throw new IllegalArgumentException("product unavailable");
+        }
         return product;
     }
     private String sign(UUID orderId, long amount, PaymentStatus status, String reference) {
@@ -522,11 +610,13 @@ public final class StoreService {
             + Base64.getEncoder().encodeToString(derive(password, salt));
     }
     private boolean verify(char[] password, String stored) {
-        if (password == null)
+        if (password == null) {
             return false;
+        }
         String[] parts = stored.split(":", 2);
-        if (parts.length != 2)
+        if (parts.length != 2) {
             return false;
+        }
         byte[] salt = Base64.getDecoder().decode(parts[0]);
         byte[] expected = Base64.getDecoder().decode(parts[1]);
         return MessageDigest.isEqual(expected, derive(password, salt));
