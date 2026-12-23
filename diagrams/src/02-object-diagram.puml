@@ -1,0 +1,98 @@
+@startuml
+title Online Store System — Runtime Object Diagram (Post-Checkout & Approved Review Snapshot)
+skinparam shadowing false
+
+object "sara : Customer" as cust {
+  id = "c1a2-...-001"
+  name = "Sara Mohammadi"
+}
+
+object "saraContact : Contact" as contact {
+  email = "sara@aut.ac.ir"
+  mobile = "09123456789"
+}
+
+object "homeAddr : Address" as addr {
+  title = "Home"
+  recipient = "Sara Mohammadi"
+  phone = "09123456789"
+  country = "Iran"
+  city = "Tehran"
+  street = "Hafez Ave 424"
+  postalCode = "1591634311"
+}
+
+object "saraCart : Cart" as cart {
+  customerId = "c1a2-...-001"
+  quantities = {}
+}
+
+object "stationery : Category" as cat {
+  id = "cat-...-010"
+  name = "Stationery"
+  active = true
+}
+
+object "notebook : Product" as prod {
+  id = "p9f1-...-101"
+  name = "Notebook"
+  description = "Demo catalogue item"
+  priceMinor = 1299
+  stock = 8
+  category = "Stationery"
+  brand = "AUT Press"
+  active = true
+}
+
+object "order1 : Order" as ord {
+  id = "ord-...-501"
+  customerId = "c1a2-...-001"
+  totalMinor = 2598
+  status = PAID
+  paymentStatus = SUCCESS
+}
+
+object "line1 : OrderLine" as line {
+  productId = "p9f1-...-101"
+  productName = "Notebook"
+  quantity = 2
+  unitPriceMinor = 1299
+}
+
+object "receipt1 : GatewayResult" as rcpt {
+  orderId = "ord-...-501"
+  amountMinor = 2598
+  status = SUCCESS
+  reference = "ref-77a9..."
+  signature = "HMAC-SHA256(...)"
+}
+
+object "rev1 : Review" as rev {
+  id = "rev-...-801"
+  customerId = "c1a2-...-001"
+  productId = "p9f1-...-101"
+  text = "Excellent paper quality"
+  rating = 5
+  status = APPROVED
+}
+
+object "audit1 : StockChange" as audit {
+  productId = "p9f1-...-101"
+  delta = +5
+  managerId = "mgr-...-001"
+  changedAt = "2026-11-24T10:15:00Z"
+}
+
+cust -- contact : contact
+cust -- addr : addresses[0] / defaultAddress
+cust -- cart : owns (by customerId)
+cust -- ord : placed (by customerId)
+ord *-- line : lines[0]
+ord -- addr : shippingAddress
+ord .. rcpt : verified by
+line .. prod : references productId
+prod .. cat : category name
+rev .. prod : reviews productId
+rev .. cust : authored by customerId
+audit .. prod : audits productId
+@enduml

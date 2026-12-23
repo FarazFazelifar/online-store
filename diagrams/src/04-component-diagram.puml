@@ -1,0 +1,116 @@
+@startuml
+title Online Store System — Component Diagram
+skinparam componentStyle uml2
+skinparam shadowing false
+
+package "Presentation Layer" {
+  [StoreCli]
+  [CustomerCliHandler]
+  [ManagerCliHandler]
+  [ConsoleIO]
+}
+
+package "Bootstrap / Composition Root" {
+  [ApplicationContext]
+  [Main]
+}
+
+package "Service Layer" {
+  interface AuthService
+  interface CustomerProfileService
+  interface CatalogQueryService
+  interface CatalogManagementService
+  interface InventoryService
+  interface CartService
+  interface CustomerOrderService
+  interface ManagerOrderService
+  interface PaymentService
+  interface CustomerReviewService
+  interface ReviewModerationService
+
+  [DefaultAuthService]
+  [DefaultCustomerProfileService]
+  [DefaultCatalogService]
+  [DefaultInventoryService]
+  [DefaultCartService]
+  [DefaultOrderService]
+  [DefaultPaymentService]
+  [DefaultReviewService]
+}
+
+package "Catalog Strategy & Spec Engine" {
+  interface ProductSpecification
+  interface ProductSortStrategy
+  [SpecificationImpls]
+  [SortStrategyImpls]
+}
+
+package "Security & Gateway Layer" {
+  interface PasswordHasher
+  interface ManagerAuthorizer
+  interface PaymentGateway
+  [Pbkdf2PasswordHasher]
+  [KeySetManagerAuthorizer]
+  [HmacDemoPaymentGateway]
+}
+
+package "Persistence Layer (In-Memory)" {
+  interface "Repository Interfaces (x9)" as Repos
+  [InMemoryRepositories]
+}
+
+package "Domain Layer" {
+  [DomainModel (shop.model)]
+}
+
+[Main] --> [ApplicationContext]
+[ApplicationContext] ..> [StoreCli] : wires
+[StoreCli] --> [CustomerCliHandler]
+[StoreCli] --> [ManagerCliHandler]
+[StoreCli] --> [ConsoleIO]
+
+[CustomerCliHandler] --> AuthService
+[CustomerCliHandler] --> CustomerProfileService
+[CustomerCliHandler] --> CatalogQueryService
+[CustomerCliHandler] --> CartService
+[CustomerCliHandler] --> CustomerOrderService
+[CustomerCliHandler] --> PaymentService
+[CustomerCliHandler] --> CustomerReviewService
+
+[ManagerCliHandler] --> CatalogManagementService
+[ManagerCliHandler] --> InventoryService
+[ManagerCliHandler] --> ManagerOrderService
+[ManagerCliHandler] --> ReviewModerationService
+
+[DefaultAuthService] -up- AuthService
+[DefaultCustomerProfileService] -up- CustomerProfileService
+[DefaultCatalogService] -up- CatalogQueryService
+[DefaultCatalogService] -up- CatalogManagementService
+[DefaultInventoryService] -up- InventoryService
+[DefaultCartService] -up- CartService
+[DefaultOrderService] -up- CustomerOrderService
+[DefaultOrderService] -up- ManagerOrderService
+[DefaultPaymentService] -up- PaymentService
+[DefaultReviewService] -up- CustomerReviewService
+[DefaultReviewService] -up- ReviewModerationService
+
+[DefaultCatalogService] --> ProductSpecification
+[DefaultCatalogService] --> ProductSortStrategy
+[SpecificationImpls] -up- ProductSpecification
+[SortStrategyImpls] -up- ProductSortStrategy
+
+[DefaultAuthService] --> PasswordHasher
+[DefaultPaymentService] --> PaymentGateway
+[DefaultInventoryService] --> ManagerAuthorizer
+[Pbkdf2PasswordHasher] -up- PasswordHasher
+[KeySetManagerAuthorizer] -up- ManagerAuthorizer
+[HmacDemoPaymentGateway] -up- PaymentGateway
+
+[DefaultAuthService] --> Repos
+[DefaultCatalogService] --> Repos
+[DefaultOrderService] --> Repos
+[DefaultPaymentService] --> Repos
+[DefaultReviewService] --> Repos
+[InMemoryRepositories] -up- Repos
+[InMemoryRepositories] --> [DomainModel (shop.model)]
+@enduml
