@@ -1,0 +1,82 @@
+@startuml
+title Online Store System — Sequence Diagram: Checkout & Verified Payment (Bonus)
+skinparam shadowing false
+autonumber
+
+actor Customer
+participant "cli : CustomerCliHandler" as CLI
+participant "orderSvc : DefaultOrderService" as ORD
+participant "authSvc : DefaultAuthService" as AUTH
+participant "cartRepo : CartRepository" as CART
+participant "prodRepo : ProductRepository" as PROD
+participant "orderRepo : OrderRepository" as OREPO
+participant "paySvc : DefaultPaymentService" as PAY
+participant "gw : HmacDemoPaymentGateway" as GW
+participant "rcptRepo : PaymentReceiptRepository" as RCPT
+
+Customer -> CLI : Select Option 10 (Checkout)
+activate CLI
+CLI -> ORD : checkout(session, shippingAddress)
+activate ORD
+ORD -> AUTH : requireAuthenticatedCustomer(session)
+activate AUTH
+AUTH --> ORD : customer
+deactivate AUTH
+ORD -> CART : findByCustomerId(customer.id)
+activate CART
+CART --> ORD : cart
+deactivate CART
+loop for each (productId, qty) in cart
+  ORD -> PROD : findById(productId)
+  activate PROD
+  PROD --> ORD : activeProduct
+  deactivate PROD
+end
+ORD -> ORD : create Order(UNPAID) & decrement stock
+ORD -> PROD : save(updatedProducts)
+ORD -> OREPO : save(order)
+ORD -> CART : clear & save(cart)
+ORD --> CLI : order.snapshot()
+deactivate ORD
+CLI --> Customer : Print Created UNPAID Order ID & Total
+deactivate CLI
+
+Customer -> CLI : Select Option 11 (Pay Demo, status)
+activate CLI
+CLI -> PAY : payDemo(session, orderId, status)
+activate PAY
+PAY -> AUTH : requireAuthenticatedCustomer(session)
+AUTH --> PAY : customer
+PAY -> OREPO : findById(orderId)
+OREPO --> PAY : order
+PAY -> GW : simulateResult(orderId, totalMinor, status)
+activate GW
+GW --> PAY : signed GatewayResult
+deactivate GW
+PAY -> GW : verifySignature(gatewayResult)
+activate GW
+GW --> PAY : isValid
+deactivate GW
+alt isValid == false
+  PAY --> CLI : throw SecurityException
+else isValid == true
+  PAY -> RCPT : markReferenceUsed(reference)
+  activate RCPT
+  RCPT --> PAY : isFresh
+  deactivate RCPT
+  alt isFresh == false
+    PAY --> CLI : throw IllegalStateException (Replay)
+  else isFresh == true
+    PAY -> OREPO : order.recordPayment(status, amount) & save(order)
+    alt status == SUCCESS
+      PAY --> CLI : void (Order is PAID)
+      CLI --> Customer : "Demo payment recorded; order is paid"
+    else status == FAILED
+      PAY --> CLI : void (Order remains UNPAID)
+      CLI --> Customer : "Demo payment failed; order remains unpaid"
+    end
+  end
+end
+deactivate PAY
+deactivate CLI
+@enduml
