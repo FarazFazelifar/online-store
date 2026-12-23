@@ -1,0 +1,293 @@
+@startuml
+title Online Store System — Refactored SOLID Class Diagram
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+skinparam shadowing false
+
+package "shop.model" {
+  interface Snapshotable<T> {
+    + snapshot() : T
+  }
+  enum OrderStatus { UNPAID; PAID }
+  enum PaymentStatus { SUCCESS; FAILED }
+  enum SortOption { PRICE_ASC; PRICE_DESC; NEWEST; POPULARITY; RATING }
+  enum ReviewStatus { PENDING; APPROVED }
+
+  class Contact <<record>> {
+    + email : String
+    + mobile : String
+    + key() : String
+    + lookupKeys() : List<String>
+    + {static} normalizeLookupKey(raw : String) : String
+  }
+  class Address <<record>> {
+    + title : String
+    + recipient : String
+    + phone : String
+    + country : String
+    + city : String
+    + street : String
+    + postalCode : String
+  }
+  class Customer {
+    - id : UUID
+    - name : String
+    - contact : Contact
+    - addresses : List<Address>
+    - defaultAddress : Address
+    + updateProfile(name, contact) : void
+    + addAddress(address) : void
+    + updateAddress(old, updated) : void
+    + deleteAddress(address) : void
+    + selectDefaultAddress(address) : void
+    + snapshot() : Customer
+  }
+  class Category {
+    - id : UUID
+    - name : String
+    - active : boolean
+    + deactivate() : void
+    + snapshot() : Category
+  }
+  class Product {
+    - id : UUID
+    - name : String
+    - description : String
+    - priceMinor : long
+    - stock : int
+    - category : String
+    - brand : String
+    - imageUrls : List<String>
+    - createdAt : Instant
+    - active : boolean
+    + canPurchase(qty : int) : boolean
+    + changeStock(delta : int) : void
+    + updateDetails(...) : int
+    + disable() : void
+    + snapshot() : Product
+  }
+  class Cart {
+    - customerId : UUID
+    - quantities : Map<UUID, Integer>
+    + add(product, qty) : void
+    + setQuantity(product, qty) : void
+    + remove(productId) : boolean
+    + clear() : void
+    + total(products) : long
+    + snapshot() : Cart
+  }
+  class OrderLine <<record>> {
+    + productId : UUID
+    + productName : String
+    + quantity : int
+    + unitPriceMinor : long
+    + totalMinor() : long
+  }
+  class Order {
+    - id : UUID
+    - customerId : UUID
+    - lines : List<OrderLine>
+    - shippingAddress : Address
+    - totalMinor : long
+    - status : OrderStatus
+    - paymentStatus : PaymentStatus
+    + recordPayment(result, amountMinor) : void
+    + snapshot() : Order
+  }
+  class Review <<record>> {
+    + id : UUID
+    + customerId : UUID
+    + productId : UUID
+    + text : String
+    + rating : int
+    + status : ReviewStatus
+  }
+  class ReviewView <<record>> {
+    + productId : UUID
+    + text : String
+    + rating : int
+  }
+  class StockChange <<record>> {
+    + productId : UUID
+    + delta : int
+    + managerId : UUID
+    + changedAt : Instant
+  }
+  class ResetChallenge <<record>> {
+    + id : UUID
+    + destination : String
+    + demoCode : String
+  }
+  class GatewayResult <<record>> {
+    + orderId : UUID
+    + amountMinor : long
+    + status : PaymentStatus
+    + reference : String
+    + signature : String
+  }
+
+  Customer ..|> Snapshotable
+  Category ..|> Snapshotable
+  Product ..|> Snapshotable
+  Cart ..|> Snapshotable
+  Order ..|> Snapshotable
+
+  Customer "1" *-- "1" Contact
+  Customer "1" *-- "0..*" Address : addresses
+  Customer "1" o-- "0..1" Address : defaultAddress
+  Order "1" *-- "1..*" OrderLine : lines
+  Order "1" *-- "1" Address : shippingAddress
+  Order --> OrderStatus
+  Order --> PaymentStatus
+  Review --> ReviewStatus
+  GatewayResult --> PaymentStatus
+}
+
+package "shop.catalog" {
+  interface ProductSpecification {
+    + isSatisfiedBy(p : Product) : boolean
+    + and(other : ProductSpecification) : ProductSpecification
+  }
+  class CategorySpecification
+  class BrandSpecification
+  class PriceRangeSpecification
+  class AvailabilitySpecification
+  class MinRatingSpecification
+  class SearchTermSpecification
+  CategorySpecification ..|> ProductSpecification
+  BrandSpecification ..|> ProductSpecification
+  PriceRangeSpecification ..|> ProductSpecification
+  AvailabilitySpecification ..|> ProductSpecification
+  MinRatingSpecification ..|> ProductSpecification
+  SearchTermSpecification ..|> ProductSpecification
+
+  interface ProductSortStrategy {
+    + option() : SortOption
+    + comparator() : Comparator<Product>
+  }
+  class PriceAscSortStrategy
+  class PriceDescSortStrategy
+  class NewestSortStrategy
+  class PopularitySortStrategy
+  class RatingSortStrategy
+  PriceAscSortStrategy ..|> ProductSortStrategy
+  PriceDescSortStrategy ..|> ProductSortStrategy
+  NewestSortStrategy ..|> ProductSortStrategy
+  PopularitySortStrategy ..|> ProductSortStrategy
+  RatingSortStrategy ..|> ProductSortStrategy
+}
+
+package "shop.security" {
+  interface PasswordHasher {
+    + hash(password : char[]) : String
+    + verify(password : char[], hash : String) : boolean
+  }
+  class Pbkdf2PasswordHasher
+  Pbkdf2PasswordHasher ..|> PasswordHasher
+
+  interface ManagerAuthorizer {
+    + requireManagerId(key : String) : UUID
+  }
+  class KeySetManagerAuthorizer
+  KeySetManagerAuthorizer ..|> ManagerAuthorizer
+
+  interface PaymentGateway {
+    + simulateResult(orderId, amount, status) : GatewayResult
+    + verifySignature(result : GatewayResult) : boolean
+  }
+  class HmacDemoPaymentGateway
+  HmacDemoPaymentGateway ..|> PaymentGateway
+}
+
+package "shop.repository" {
+  interface CustomerRepository
+  interface SessionRepository
+  interface CategoryRepository
+  interface ProductRepository
+  interface CartRepository
+  interface OrderRepository
+  interface StockHistoryRepository
+  interface ReviewRepository
+  interface PaymentReceiptRepository
+}
+
+package "shop.service" {
+  interface AuthService
+  interface CustomerProfileService
+  interface CatalogQueryService
+  interface CatalogManagementService
+  interface InventoryService
+  interface CartService
+  interface CustomerOrderService
+  interface ManagerOrderService
+  interface PaymentService
+  interface CustomerReviewService
+  interface ReviewModerationService
+}
+
+package "shop.service.impl" {
+  class DefaultAuthService
+  class DefaultCustomerProfileService
+  class DefaultCatalogService
+  class DefaultInventoryService
+  class DefaultCartService
+  class DefaultOrderService
+  class DefaultPaymentService
+  class DefaultReviewService
+
+  DefaultAuthService ..|> AuthService
+  DefaultCustomerProfileService ..|> CustomerProfileService
+  DefaultCatalogService ..|> CatalogQueryService
+  DefaultCatalogService ..|> CatalogManagementService
+  DefaultInventoryService ..|> InventoryService
+  DefaultCartService ..|> CartService
+  DefaultOrderService ..|> CustomerOrderService
+  DefaultOrderService ..|> ManagerOrderService
+  DefaultPaymentService ..|> PaymentService
+  DefaultReviewService ..|> CustomerReviewService
+  DefaultReviewService ..|> ReviewModerationService
+
+  DefaultAuthService --> CustomerRepository
+  DefaultAuthService --> SessionRepository
+  DefaultAuthService --> CartRepository
+  DefaultAuthService --> PasswordHasher
+  DefaultCatalogService --> ProductRepository
+  DefaultCatalogService --> CategoryRepository
+  DefaultCatalogService --> ProductSortStrategy
+  DefaultCatalogService ..> ProductSpecification
+  DefaultOrderService --> OrderRepository
+  DefaultOrderService --> CartRepository
+  DefaultOrderService --> ProductRepository
+  DefaultPaymentService --> PaymentGateway
+  DefaultPaymentService --> PaymentReceiptRepository
+  DefaultInventoryService --> StockHistoryRepository
+  DefaultInventoryService --> ManagerAuthorizer
+  DefaultReviewService --> ReviewRepository
+}
+
+package "shop.cli" {
+  class ConsoleIO
+  class CustomerCliHandler
+  class ManagerCliHandler
+  class StoreCli
+  StoreCli *-- ConsoleIO
+  StoreCli *-- CustomerCliHandler
+  StoreCli *-- ManagerCliHandler
+  CustomerCliHandler --> AuthService
+  CustomerCliHandler --> CustomerProfileService
+  CustomerCliHandler --> CatalogQueryService
+  CustomerCliHandler --> CartService
+  CustomerCliHandler --> CustomerOrderService
+  CustomerCliHandler --> PaymentService
+  CustomerCliHandler --> CustomerReviewService
+  ManagerCliHandler --> CatalogManagementService
+  ManagerCliHandler --> InventoryService
+  ManagerCliHandler --> ManagerOrderService
+  ManagerCliHandler --> ReviewModerationService
+}
+
+package "shop.config" {
+  class ApplicationContext
+  ApplicationContext ..> StoreCli : creates
+}
+@enduml

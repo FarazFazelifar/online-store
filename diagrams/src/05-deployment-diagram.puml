@@ -1,0 +1,36 @@
+@startuml
+title Online Store System — Deployment Diagram
+skinparam shadowing false
+
+node "Local Workstation <<device>>
+(macOS / Linux / Windows)" as host {
+  node "JVM 21+ <<executionEnvironment>>" as jvm {
+    artifact "online-store.jar <<artifact>>" as jar {
+      component "shop.cli (CLI Layer)"
+      component "shop.config (ApplicationContext)"
+      component "shop.service & shop.catalog"
+      component "shop.security (Local Crypto & Auth)"
+      component "shop.repository.memory (Volatile Heap)"
+      component "shop.model (Domain Entities)"
+    }
+    component "Java Cryptography Architecture (JCA)
+PBKDF2WithHmacSHA256 / HmacSHA256 / SecureRandom" as jca
+  }
+}
+
+node "Local Terminal <<device>>
+(TTY / Standard Streams)" as term {
+  artifact "stdin / stdout Console Session" as console
+}
+
+term -- host : "<<Local Pipe>>
+stdin / stdout"
+jar --> jca : "<<JDK Runtime API>>"
+
+note bottom of host
+  Implementation Boundary:
+  - All repositories reside in volatile JVM heap memory.
+  - No external RDBMS, network socket, or third-party payment gateway.
+  - Password reset codes and HMAC payment receipts are process-local demo artifacts.
+end note
+@enduml
