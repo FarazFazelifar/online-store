@@ -1,0 +1,69 @@
+@startuml
+title Online Store System — Checkout & Verified Demo Payment Activity Diagram
+skinparam shadowing false
+
+|Customer / CustomerCliHandler|
+start
+:Select Option 10 (Checkout);
+:Select or Create Shipping Address;
+
+|DefaultOrderService|
+:Validate Active Session (AuthService);
+if (Session valid?) then (no)
+  :Throw IllegalArgumentException;
+  stop
+else (yes)
+endif
+:Verify Customer Owns Shipping Address;
+if (Address owned & Cart non-empty?) then (no)
+  :Throw Validation Exception;
+  stop
+else (yes)
+endif
+:Verify Active Status & Stock for Each Cart Item;
+if (All items purchasable?) then (no)
+  :Throw IllegalStateException;
+  stop
+else (yes)
+endif
+:Compute Checked Order Total (Cart.total);
+:Create Immutable OrderLines & UNPAID Order;
+:Decrement Product Stock & Save Order;
+:Clear Customer Cart;
+
+|Customer / CustomerCliHandler|
+:Display Created UNPAID Order ID & Total;
+repeat
+  :Select Option 11 (Pay Demo) & Choose SUCCESS/FAILED;
+  |DefaultPaymentService|
+  :Verify Session & Order Ownership;
+  |HmacDemoPaymentGateway|
+  :Generate Unique Reference & HMAC-SHA256 Signature;
+  :Return Signed GatewayResult;
+  |DefaultPaymentService|
+  :Verify HMAC Signature (constant-time);
+  if (Signature valid?) then (no)
+    :Throw SecurityException;
+    stop
+  else (yes)
+  endif
+  :Check Single-Use Reference (PaymentReceiptRepository);
+  if (Reference unused?) then (no)
+    :Throw IllegalStateException (Replay);
+    stop
+  else (yes)
+  endif
+  :Order.recordPayment(status, amountMinor);
+  if (PaymentStatus == SUCCESS?) then (yes)
+    :Transition OrderStatus to PAID;
+    |Customer / CustomerCliHandler|
+    :Display "Demo payment recorded; order is paid";
+    stop
+  else (no)
+    :Keep OrderStatus UNPAID;
+    |Customer / CustomerCliHandler|
+    :Display "Demo payment failed; order remains unpaid";
+  endif
+repeat while (Retry payment?) is (yes)
+stop
+@enduml
